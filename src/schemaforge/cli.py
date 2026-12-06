@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Any
 
+import httpx
 import typer
 
 from schemaforge.batch import AsyncBatchProcessor
@@ -16,6 +17,7 @@ from schemaforge.domain import Vacancy
 from schemaforge.errors import SchemaForgeError
 from schemaforge.eval import evaluate_predictions
 from schemaforge.extractor import Extractor
+from schemaforge.hh import search_vacancies
 from schemaforge.io import read_jsonl, read_schema, write_jsonl, write_parquet
 from schemaforge.logging import configure_logging
 from schemaforge.schema_loader import compile_model
@@ -170,10 +172,11 @@ def _run_eval(
         )
         processor = AsyncBatchProcessor(extractor, json_schema, concurrency)
         results, _ = asyncio.run(processor.process(inputs))
-    predictions = [result.data or {} for result in results]
+    predictions: list[dict[str, Any] | None] = [result.data for result in results]
     metrics = evaluate_predictions(inputs, predictions, gold)
     typer.echo(
-        f"records={metrics.records} precision={metrics.precision:.3f} recall={metrics.recall:.3f}"
+        f"records={metrics.records} valid_response_rate={metrics.valid_response_rate:.3f} "
+        f"precision={metrics.precision:.3f} recall={metrics.recall:.3f}"
     )
 
 
@@ -186,6 +189,28 @@ def health() -> None:
     typer.echo("ok" if healthy else "unavailable")
     if not healthy:
         raise typer.Exit(code=1)
+
+
+@app.command("hh")
+def hh_source(
+    query: Annotated[str, typer.Argument(help="HeadHunter search query.")],
+    output_path: Annotated[Path, typer.Option("--out", "-o", dir_okay=False)] = Path(
+        "data/hh.jsonl"
+    ),
+    area: Annotated[int, typer.Option("--area")] = 1,
+    pages: Annotated[int, typer.Option("--pages", min=1, max=20)] = 1,
+) -> None:
+    """Download public HeadHunter vacancy cards as extractor-ready JSONL."""
+    try:
+        records = search_vacancies(query, area=area, pages=pages)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(
+            "".join(record.model_dump_json() + "\n" for record in records), encoding="utf-8"
+        )
+        typer.echo(f"Downloaded {len(records)} vacancies to {output_path}")
+    except (httpx.HTTPError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 if __name__ == "__main__":

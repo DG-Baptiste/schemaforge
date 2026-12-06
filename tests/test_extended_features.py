@@ -44,6 +44,9 @@ def test_evaluation_metrics() -> None:
     assert metrics.records == 1
     assert metrics.precision == 0.5
     assert metrics.recall == 0.5
+    assert metrics.valid_response_rate == 1.0
+    failed = evaluate_predictions(inputs, [None], [{"name": "Ada"}])
+    assert failed.valid_response_rate == 0.0
 
 
 class FakeExtractor:

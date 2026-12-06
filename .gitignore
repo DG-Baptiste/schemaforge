@@ -16,4 +16,5 @@ outputs/
 data/*
 !data/README.md
 *.parquet
+.DS_Store
 

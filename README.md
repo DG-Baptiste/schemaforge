@@ -92,6 +92,25 @@ uv run schemaforge extract eval \
   --gold examples/vacancies_gold.jsonl
 ```
 
+Download public HeadHunter vacancy cards (no registration is required for this endpoint):
+
+```bash
+uv run schemaforge hh "Python разработчик" --out data/hh.jsonl --pages 1
+uv run schemaforge extract run --schema vacancy --in data/hh.jsonl --out data/hh.parquet --format parquet
+```
+
+The evaluator reports field precision/recall and valid-response rate. To compare the
+three required generation modes, repeat the evaluation with `--mode free`, `--mode json`,
+and `--mode schema`; the README's mode table documents their trade-offs.
+
+For optional public benchmark datasets, install the Hugging Face client and use the
+included fetch script:
+
+```bash
+uv pip install datasets
+uv run python scripts/fetch_hf_datasets.py --name conll2003 --out data/conll2003.jsonl
+```
+
 Generate a deterministic 500-record benchmark for the asynchronous pipeline:
 
 ```bash
