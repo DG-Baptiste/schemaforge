@@ -1,0 +1,69 @@
+{
+  "mode": "free",
+  "model": "qwen2.5:1.5b",
+  "concurrency": 1,
+  "max_retries": 2,
+  "seconds": 369.136,
+  "records": 50,
+  "first_pass_valid_rate": 0.66,
+  "final_valid_rate": 0.66,
+  "mean_attempts": 1.68,
+  "fields": {
+    "title": {
+      "correct": 30,
+      "predicted": 33,
+      "expected": 50,
+      "precision": 0.9090909090909091,
+      "recall": 0.6
+    },
+    "company": {
+      "correct": 32,
+      "predicted": 33,
+      "expected": 50,
+      "precision": 0.9696969696969697,
+      "recall": 0.64
+    },
+    "salary_min": {
+      "correct": 2,
+      "predicted": 2,
+      "expected": 12,
+      "precision": 1.0,
+      "recall": 0.16666666666666666
+    },
+    "salary_max": {
+      "correct": 0,
+      "predicted": 1,
+      "expected": 15,
+      "precision": 0.0,
+      "recall": 0.0
+    },
+    "currency": {
+      "correct": 2,
+      "predicted": 5,
+      "expected": 18,
+      "precision": 0.4,
+      "recall": 0.1111111111111111
+    },
+    "employment_type": {
+      "correct": 21,
+      "predicted": 21,
+      "expected": 30,
+      "precision": 1.0,
+      "recall": 0.7
+    },
+    "published_at": {
+      "correct": 32,
+      "predicted": 32,
+      "expected": 50,
+      "precision": 1.0,
+      "recall": 0.64
+    },
+    "skills": {
+      "correct": 14,
+      "predicted": 19,
+      "expected": 29,
+      "precision": 0.7368421052631579,
+      "recall": 0.4827586206896552
+    }
+  }
+}

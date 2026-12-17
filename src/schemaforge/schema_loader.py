@@ -57,13 +57,13 @@ def _python_type(definition: dict[str, Any]) -> Any:
     if enum:
         return Literal[tuple(enum)]
     value_type = definition.get("type")
-    if definition.get("format") == "date":
-        return date
     if isinstance(value_type, list):
         non_null = [item for item in value_type if item != "null"]
         value_type = non_null[0] if non_null else "null"
         base = _python_type({**definition, "type": value_type})
         return base | None
+    if value_type == "string" and definition.get("format") == "date":
+        return date
     result = {
         "string": str,
         "number": float,

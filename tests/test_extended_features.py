@@ -8,7 +8,8 @@ import pytest
 from schemaforge.batch import AsyncBatchProcessor
 from schemaforge.cli import _resolve_schema, _write_output
 from schemaforge.domain import Vacancy
-from schemaforge.eval import evaluate_predictions
+from schemaforge.errors import SchemaForgeError
+from schemaforge.eval import GoldRecord, evaluate_predictions
 from schemaforge.models import ExtractionResult, InputRecord, OutputRecord
 from schemaforge.schema_loader import compile_model, load_schema
 
@@ -35,18 +36,48 @@ def test_dynamic_yaml_schema(tmp_path: Path) -> None:
 
 
 def test_evaluation_metrics() -> None:
-    inputs = [InputRecord(id="1", text="x")]
     metrics = evaluate_predictions(
-        inputs,
-        [{"name": "Ada", "email": "wrong"}],
-        [{"name": "Ada", "email": "right"}],
+        [
+            OutputRecord(id="c", ok=False, attempts=3),
+            OutputRecord(id="b", ok=True, attempts=1, data={"title": "wrong"}),
+            OutputRecord(id="a", ok=True, attempts=2, data={"skills": ["SQL", "python"]}),
+        ],
+        [
+            GoldRecord(id="a", gold={"skills": ["Python", "SQL"]}),
+            GoldRecord(id="b", gold={"title": "Engineer"}),
+            GoldRecord(id="c", gold={"title": "Analyst"}),
+        ],
+        ["skills", "title", "company"],
     )
-    assert metrics.records == 1
-    assert metrics.precision == 0.5
-    assert metrics.recall == 0.5
-    assert metrics.valid_response_rate == 1.0
-    failed = evaluate_predictions(inputs, [None], [{"name": "Ada"}])
-    assert failed.valid_response_rate == 0.0
+    assert metrics.records == 3
+    assert metrics.fields["skills"].precision == metrics.fields["skills"].recall == 1
+    assert metrics.fields["title"].precision == metrics.fields["title"].recall == 0
+    assert metrics.fields["title"].expected == 2
+    assert metrics.fields["company"].precision is None
+    assert metrics.first_pass_valid_rate == pytest.approx(1 / 3)
+    assert metrics.final_valid_rate == pytest.approx(2 / 3)
+    assert metrics.mean_attempts == 2
+
+
+@pytest.mark.parametrize("ids", [["a", "a"], ["a", "c"], ["a", None]])
+def test_evaluation_rejects_bad_ids(ids: list[str | None]) -> None:
+    gold = [GoldRecord(id=identifier, gold={}) for identifier in ("a", "b")]
+    predictions = [OutputRecord(id=identifier, ok=False, attempts=1) for identifier in ids]
+    with pytest.raises(SchemaForgeError, match=r"IDs|ID sets"):
+        evaluate_predictions(predictions, gold, ["skills"])
+
+
+def test_nullable_date_validates_but_remains_required() -> None:
+    schema = {
+        "properties": {"date": {"type": ["string", "null"], "format": "date"}},
+        "required": ["date"],
+    }
+    model = compile_model(schema)
+    assert model(date=None).date is None
+    with pytest.raises(ValueError):
+        model()
+    with pytest.raises(ValueError):
+        model(date="2026-02-30")
 
 
 class FakeExtractor:
@@ -60,8 +91,11 @@ def test_async_batch_checkpoint(tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint.jsonl"
     records = [InputRecord(id="1", text="one"), InputRecord(id="2", text="two")]
     processor = AsyncBatchProcessor(
-        FakeExtractor(), {}, max_concurrency=2, checkpoint_path=checkpoint
-    )  # type: ignore[arg-type]
+        FakeExtractor(),  # type: ignore[arg-type]
+        {},
+        max_concurrency=2,
+        checkpoint_path=checkpoint,
+    )
     results, stats = asyncio.run(processor.process(records))
     assert len(results) == 2
     assert stats.succeeded == 2

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 from typing import Annotated, Any
 
 import httpx
@@ -15,7 +17,7 @@ from schemaforge.client import OpenAICompatibleClient
 from schemaforge.config import Settings
 from schemaforge.domain import Vacancy
 from schemaforge.errors import SchemaForgeError
-from schemaforge.eval import evaluate_predictions
+from schemaforge.eval import check_ids, evaluate_predictions, read_gold
 from schemaforge.extractor import Extractor
 from schemaforge.hh import search_vacancies
 from schemaforge.io import read_jsonl, read_schema, write_jsonl, write_parquet
@@ -110,7 +112,7 @@ def extract(
             if text == "eval":
                 if gold_path is None:
                     raise SchemaForgeError("--gold is required for eval")
-                _run_eval(input_path, gold_path, schema, mode, concurrency)
+                _run_eval(input_path, gold_path, schema, mode, concurrency, output_path)
                 return
             if output_path is None:
                 raise SchemaForgeError("--out is required for run")
@@ -153,31 +155,48 @@ def batch(
 
 
 def _run_eval(
-    input_path: Path, gold_path: Path, schema_path: Path, mode: str, concurrency: int
+    input_path: Path,
+    gold_path: Path,
+    schema_path: Path,
+    mode: str,
+    concurrency: int,
+    output_path: Path | None,
 ) -> None:
     """Run extraction and compare fields with a JSONL gold file."""
     settings = _settings()
     inputs = [record for _, record in read_jsonl(input_path)]
-    gold: list[dict[str, Any]] = []
-    for line in gold_path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            value = json.loads(line)
-            gold.append(value["gold"])
+    gold = read_gold(gold_path)
+    check_ids((record.id for record in inputs), gold)
     resolved_schema = _resolve_schema(schema_path)
     json_schema = read_schema(resolved_schema)
     validator_model = compile_model(json_schema, resolved_schema.stem)
+    if mode == "grammar" and not settings.grammar:
+        raise SchemaForgeError("Set LLAMA_CPP_GRAMMAR before evaluating grammar mode")
     with OpenAICompatibleClient(settings) as client:
         extractor = Extractor(
             client, settings.max_retries, mode=mode, validator_model=validator_model
         )
         processor = AsyncBatchProcessor(extractor, json_schema, concurrency)
+        start = perf_counter()
         results, _ = asyncio.run(processor.process(inputs))
-    predictions: list[dict[str, Any] | None] = [result.data for result in results]
-    metrics = evaluate_predictions(inputs, predictions, gold)
-    typer.echo(
-        f"records={metrics.records} valid_response_rate={metrics.valid_response_rate:.3f} "
-        f"precision={metrics.precision:.3f} recall={metrics.recall:.3f}"
+        elapsed = perf_counter() - start
+    metrics = evaluate_predictions(results, gold, json_schema["properties"])
+    report = json.dumps(
+        {
+            "mode": mode,
+            "model": settings.model,
+            "concurrency": concurrency,
+            "max_retries": settings.max_retries,
+            "seconds": round(elapsed, 3),
+            **asdict(metrics),
+        },
+        ensure_ascii=False,
+        indent=2,
     )
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(report + "\n", encoding="utf-8")
+    typer.echo(report)
 
 
 @app.command()

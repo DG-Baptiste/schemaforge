@@ -92,16 +92,16 @@ uv run schemaforge extract eval \
   --gold examples/vacancies_gold.jsonl
 ```
 
-Download public HeadHunter vacancy cards (no registration is required for this endpoint):
+Download vacancy cards when the HeadHunter API is accessible:
 
 ```bash
 uv run schemaforge hh "Python разработчик" --out data/hh.jsonl --pages 1
 uv run schemaforge extract run --schema vacancy --in data/hh.jsonl --out data/hh.parquet --format parquet
 ```
 
-The evaluator reports field precision/recall and valid-response rate. To compare the
-three required generation modes, repeat the evaluation with `--mode free`, `--mode json`,
-and `--mode schema`; the README's mode table documents their trade-offs.
+The evaluator reports precision and recall for every schema field, validity before
+and after retries, mean attempts and total elapsed time. Use `--out report.json` to
+save the JSON report and see the experiment below for mode comparison.
 
 For optional public benchmark datasets, install the Hugging Face client and use the
 included fetch script:
@@ -142,6 +142,113 @@ uv run schemaforge schema vacancy
 Input lines require a non-empty `text` field and may contain an `id`. Failed records
 contain `ok=false` and an error, while processing continues. Use `schemaforge health`
 to test API connectivity. Run `schemaforge --help` for all options.
+
+## Эксперимент на 50 вакансиях hh.ru
+
+Источник — [архивная выгрузка объявлений hh.ru](https://github.com/dm-berkut/Excel/tree/3c2210bca920ebec0e75ea1e95afc24c0fef4ca3).
+При прямом запросе API HeadHunter вернул HTTP 403. В эксперименте использован
+публичный снимок, а не текущие результаты поиска. Скрипт выбирает 50 уникальных
+ID из снимка по фиксированному хешу. На вход подаются текст карточки и первые
+350 символов описания. Эталонная разметка строится из отдельных исходных колонок
+без вызова LLM. Поэтому эксперимент проверяет извлечение из коротких карточек с
+подписями полей. Разметка не проходила полную ручную проверку.
+
+Записи сопоставляются по ID. Пропущенные и дублирующиеся ID считаются ошибкой
+набора. Precision для поля — доля совпадений среди заполненных предсказаний.
+Recall — доля совпадений среди заполненных эталонов. Для текста игнорируются
+регистр, различия в пробелах и совместимые формы Unicode. Список навыков
+сравнивается целиком как множество. Пустые списки и `null` считаются отсутствием
+значения. Для навыков частичное пересечение не засчитывается. JSON `null` в
+отчёте о метриках означает нулевой знаменатель.
+
+Доля валидных ответов с первой попытки считается до повторов, после обычной
+нормализации и проверки по схеме и Pydantic. Финальная доля учитывает повторы.
+Неудачные записи входят в знаменатель и снижают recall заполненных полей.
+Время — полное время пакетной обработки, включая повторы. Precision и recall
+в таблице рассчитаны по финальным результатам. Например, ответ после повтора
+может улучшить recall, но не долю валидных первых ответов.
+
+### Результаты
+
+<!-- hh50-results-start -->
+| Режим | Валидны с первой попытки | Валидны после повторов | Среднее число попыток | Время, с |
+|---|---:|---:|---:|---:|
+| [free](benchmarks/hh50-free.json) | 66% | 66% | 1,68 | 369,136 |
+| [json](benchmarks/hh50-json.json) | 64% | 66% | 1,70 | 498,124 |
+| [schema](benchmarks/hh50-schema.json) | 100% | 100% | 1,00 | 375,490 |
+| [grammar](benchmarks/hh50-grammar.json) | 60% | 66% | 1,74 | 885,200 |
+
+Precision / recall по полям. «Эталонов» — число записей, где поле заполнено.
+
+| Поле | Эталонов | free | json | schema | grammar |
+|---|---:|---:|---:|---:|---:|
+| `title` | 50 | 90,9% / 60% | 90,9% / 60% | 86% / 86% | 87,9% / 58% |
+| `company` | 50 | 97% / 64% | 97% / 64% | 94% / 94% | 90,9% / 60% |
+| `salary_min` | 12 | 100% / 16,7% | 0% / 0% | 66,7% / 100% | 100% / 16,7% |
+| `salary_max` | 15 | 0% / 0% | 100% / 6,7% | 87,5% / 93,3% | 100% / 13,3% |
+| `currency` | 18 | 40% / 11,1% | 100% / 5,6% | 81,8% / 100% | 22,2% / 11,1% |
+| `employment_type` | 30 | 100% / 70% | 100% / 66,7% | 85,7% / 100% | 100% / 66,7% |
+| `published_at` | 50 | 100% / 64% | 100% / 66% | 100% / 100% | 100% / 66% |
+| `skills` | 29 | 73,7% / 48,3% | 65% / 44,8% | 78,1% / 86,2% | 12,1% / 13,8% |
+<!-- hh50-results-end -->
+
+При одинаковой итоговой валидности `free` и `json` дали разную долю
+валидных первых ответов. Один ответ в режиме `json` прошёл проверку после
+повтора. В режиме `schema` все 50 ответов прошли проверку сразу, при этом
+из 18 заполненных нижних границ зарплаты с эталоном совпали 12. В режиме
+`grammar` повторы исправили три записи, но итоговая валидность осталась 66%.
+Допустимые коды валют эта грамматика не ограничивает. По списку навыков
+целиком с эталоном совпали 4 записи в `grammar` и 25 в `schema`.
+
+### Как повторить
+
+Сохраните [CSV нужной версии](https://raw.githubusercontent.com/dm-berkut/Excel/3c2210bca920ebec0e75ea1e95afc24c0fef4ca3/_HH__202606301155.csv)
+в `data/hh-source.csv`. SHA-256 исходного файла —
+`0969290c81164fe0cd5ed3ff48b2519b4bf8bd923474d0d82be9bb612e15b60f`.
+Скрипт ниже создаёт локальные входные данные и эталон. SHA-256 входных данных —
+`18dc1ae75013e2011fc06ab5d47772d00c9fdde6972b853a6104f6517228fa7e`,
+SHA-256 разметки —
+`7c8277b168d62c320919372bb1e006a4161428918965c7f2e7ef9a22c6b42f34`.
+В репозитории хранятся агрегированные отчёты.
+
+Для всех режимов использован один сервер llama.cpp (сборка 11669, `620d2225c`),
+одна модель Qwen2.5-1.5B-Instruct (GGUF Q4_K_M), Apple M5 на CPU и контекст 4096.
+Модель была загружена заранее. Запуски шли последовательно, по одному запросу
+одновременно, при температуре 0 и с двумя разрешёнными повторами на запись.
+В таблице приведено время одного прогона каждого режима. Для GBNF отдельно
+ограничен вывод до 512 токенов: в предварительном запуске модель могла
+генерировать незавершённый ответ до таймаута. GBNF также ограничивает список
+24 навыками длиной до 64 символов каждый. Отличия в ограничениях нужно
+учитывать при сравнении времени. Для повторения укажите путь к GGUF-файлу
+и запустите сервер в отдельном терминале:
+
+```bash
+llama-server --model /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf --alias qwen2.5:1.5b \
+  --host 127.0.0.1 --port 18080 --device none -ngl 0 -fit off -c 4096 -np 1 --no-webui
+```
+
+```bash
+uv run python scripts/prepare_hh_benchmark.py data/hh-source.csv data/hh50
+export OPENAI_BASE_URL=http://127.0.0.1:18080/v1
+export OPENAI_MODEL=qwen2.5:1.5b
+export LLM_MAX_RETRIES=2
+export LLM_TIMEOUT_SECONDS=60
+export LLAMA_CPP_GRAMMAR="$(cat schemas/vacancy.gbnf)"
+for mode in free json schema; do
+  uv run schemaforge extract eval --schema vacancy --mode "$mode" --concurrency 1 \
+    --in data/hh50/hh50.jsonl --gold data/hh50/hh50.gold.jsonl \
+    --out "data/hh50/$mode.json"
+done
+```
+
+Для прогона `grammar` перезапустите сервер с дополнительным флагом `-n 512`,
+прогрейте модель коротким запросом и выполните:
+
+```bash
+uv run schemaforge extract eval --schema vacancy --mode grammar --concurrency 1 \
+  --in data/hh50/hh50.jsonl --gold data/hh50/hh50.gold.jsonl \
+  --out data/hh50/grammar.json
+```
 
 ## Development
 
